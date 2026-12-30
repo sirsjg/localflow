@@ -95,6 +95,24 @@ if CommandLine.arguments.count >= 2, CommandLine.arguments[1] == "--test-prompt"
     }
 }
 
+// `LocalFlow --test-setup` shows the setup window without the rest of the app; picks are printed.
+if CommandLine.arguments.count >= 2, CommandLine.arguments[1] == "--test-setup" {
+    MainActor.assumeIsolated {
+        let app = NSApplication.shared
+        app.setActivationPolicy(.accessory)
+        let setup = PermissionsWindowController()
+        setup.model.dictationKey = "rightOption"
+        setup.model.commandKey = "rightCommand"
+        setup.model.onHotkeyChange = { key, name in
+            print("\(key) = \(name)")
+            if key == "dictationKey" { setup.model.dictationKey = name } else { setup.model.commandKey = name }
+        }
+        setup.show()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 20) { exit(0) }
+        app.run()
+    }
+}
+
 MainActor.assumeIsolated {
     let app = NSApplication.shared
     let delegate = AppDelegate()

@@ -17,6 +17,9 @@ final class HotkeyMonitor {
     /// Marker set on events LocalFlow posts itself so the tap ignores them.
     static let syntheticMarker: Int64 = 0x4C_46_4C_57
 
+    /// Every key name the config accepts, in the order the setup window lists them.
+    static let keyNames = ["rightOption", "leftOption", "rightCommand", "leftCommand", "rightControl", "rightShift", "fn"]
+
     static func key(named name: String) -> Key? {
         switch name {
         case "rightOption": return Key(keyCode: 61, flagMask: 0x40)

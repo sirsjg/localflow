@@ -18,10 +18,10 @@ final class WhisperServer {
         port = config.whisperPort
         let fm = FileManager.default
         guard let serverPath = config.resolvedWhisperServerPath else {
-            throw HTTP.error("whisper-server not found at \(config.whisperServerPath). Run: brew install whisper-cpp")
+            throw HTTP.error("whisper.cpp is missing. Run: brew install whisper-cpp")
         }
         guard fm.fileExists(atPath: config.whisperModelPath) else {
-            throw HTTP.error("Speech model missing: \(config.whisperModelPath). Run ./setup.sh")
+            throw HTTP.error("The speech model isn't downloaded yet. Open Setup… to get it.")
         }
         // An orphaned server from a previous run that crashed is still usable.
         if await isReady() { return }

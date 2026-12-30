@@ -1,7 +1,18 @@
-# LocalFlow
+<p align="center">
+  <img src="Resources/AppIcon.png" width="128" height="128" alt="LocalFlow icon">
+</p>
 
-Voice dictation and meeting notes for macOS, in the style of Wispr Flow. By default everything
-runs on your Mac; you can point speech recognition or text cleanup at an external service instead.
+<h1 align="center">LocalFlow</h1>
+
+<p align="center">
+  Voice dictation and meeting notes for macOS, in the style of Wispr Flow.<br>
+  By default everything runs on your Mac; you can point speech recognition or text cleanup at an
+  external service instead.
+</p>
+
+<p align="center">
+  <img src="docs/images/dictation.gif" width="640" alt="Dictating a message: the spoken words are cleaned up and typed into the app">
+</p>
 
 - **Dictation:** hold a key, talk, let go. Polished text appears wherever your cursor is.
 - **Command mode:** select text and say what to change ("make this friendlier"), or ask for new text.
@@ -14,21 +25,46 @@ Metal, with Silero voice activity detection). Text cleanup and summaries use a l
 Claude or any OpenAI-compatible API for cleanup, any OpenAI-compatible transcription API for speech.
 See [Use an external service](#use-an-external-service).
 
-## Requirements
-
-- macOS 14 or later on Apple silicon
-- Xcode or the Command Line Tools (`xcode-select --install`)
-- [Homebrew](https://brew.sh), for local speech recognition
-- [Ollama](https://ollama.com), for local cleanup
-- About 5 GB of disk space for the local models
-
-Homebrew, Ollama and the disk space aren't needed for a step you hand to an external service.
-
 ## Install
 
 ```sh
-git clone <this repo> local-flow
-cd local-flow
+brew install --cask sirsjg/localflow/localflow
+```
+
+This installs the signed, notarized app in Applications, along with whisper.cpp. It needs macOS 14
+or later on Apple silicon. Open LocalFlow; it runs in the menu bar (waveform icon) and has no Dock
+icon.
+
+On first launch a setup window walks you through the rest:
+
+<p align="center">
+  <img src="docs/images/setup.png" width="540" alt="The setup window: permissions, speech and cleanup models, hotkeys">
+</p>
+
+- **Permissions**, described below.
+- **Speech model**: one click downloads it (about 1.6 GB).
+- **Cleanup model**: runs in [Ollama](https://ollama.com). Install Ollama, then one click downloads
+  the model (a few GB). Skip this if you use Claude or another service for cleanup.
+- **Hotkeys**: pick the keys you hold to dictate and to give commands.
+
+### Update
+
+LocalFlow checks for a new version every few hours and shows **Update to LocalFlow x.y.z…** at the
+top of its menu. Choosing it runs `brew upgrade` and reopens the app. Menu → **Check for Updates…**
+checks on demand. To update by hand:
+
+```sh
+brew update && brew upgrade --cask sirsjg/localflow/localflow
+```
+
+### Build from source
+
+You need Xcode (or the Command Line Tools for building without tests) and
+[Homebrew](https://brew.sh).
+
+```sh
+git clone https://github.com/sirsjg/localflow.git
+cd localflow
 ./install.sh
 ```
 
@@ -40,18 +76,14 @@ cd local-flow
 ./build.sh     # builds LocalFlow.app and installs it to ~/Applications
 ```
 
-If an external service will do the speech recognition or the cleanup, skip the matching download
-with `./install.sh --skip-speech` or `./install.sh --skip-cleanup` (or both).
-
-To update, `git pull` and run `./build.sh`. There is no prebuilt download: the app is built and
-signed on each Mac, which is what lets macOS keep its permissions.
-
-LocalFlow runs in the menu bar (waveform icon). It has no Dock icon.
+Skip a download with `./install.sh --skip-speech` or `--skip-cleanup`. To update a source build,
+`git pull` and run `./build.sh`; it doesn't update through Homebrew.
 
 ### Grant permissions
 
 On first launch, LocalFlow opens a setup window that shows each permission's status, with a
-**Turn On…** button for each. Reopen it anytime from Menu → **Permissions…**.
+**Turn On…** button for each. The same window lets you pick the dictation and command hotkeys.
+Reopen it anytime from Menu → **Setup…**.
 
 | Permission | Needed for |
 |---|---|
@@ -62,22 +94,20 @@ On first launch, LocalFlow opens a setup window that shows each permission's sta
 The hotkey starts working within a few seconds of granting Accessibility. Screen & System Audio
 Recording only takes effect after LocalFlow relaunches; the setup window has a **Relaunch** button.
 
-If LocalFlow isn't listed in a section, add it with the **+** button
-(`~/Applications/LocalFlow.app`).
+If LocalFlow isn't listed in a section, add it with the **+** button.
 
 ### Use an external service
 
-Set these in the config (Menu → **Edit Config…**, then **Reload Config**) and add keys under
-Menu → **API Keys**. Keys are stored in your login keychain, never in the config file. The menu
-shows which speech and cleanup services are in use.
+Choose services, models and API keys in Menu → **Settings…**. Keys are stored in your login
+keychain, never in the config file. The menu shows which speech and cleanup services are in use.
+The same settings can be written in the config file, as shown below.
 
 **Claude for cleanup.** Add an Anthropic key. With `cleanupProvider` at its default `auto`,
 LocalFlow then uses `claude-opus-5-5` (change it with `anthropicModel`). This gives better cleanup
 and summaries than the local model, at a small cost per use.
 
 **An OpenAI-compatible service for cleanup.** This covers OpenAI, Groq, OpenRouter and local
-servers such as LM Studio and llama.cpp. Add the OpenAI-Compatible Cleanup key (a local server
-needs none) and set:
+servers such as LM Studio and llama.cpp. Add its API key (a local server needs none) and set:
 
 ```json
 "cleanupProvider": "openai",
@@ -95,14 +125,10 @@ needs none) and set:
 ```
 
 The model names above are examples; use ones from your service's model list. If speech and cleanup
-use the same base URL they share the cleanup key. Otherwise add the OpenAI-Compatible Speech key.
+use the same base URL they share the cleanup key. Otherwise give the speech service its own key.
 
 With an external service, your audio or transcripts leave your Mac and that service's terms apply.
 Speaker identification in meetings always runs on your Mac.
-
-### Start at login
-
-Menu bar icon → **Launch at Login**.
 
 ## Use
 
@@ -139,7 +165,7 @@ goes to whoever spoke most.
 When a call app starts using your microphone, a card slides up in the bottom-right corner offering
 to **Take Notes**. When the call ends, a second card offers **Stop & Summarize**. This works with
 Zoom, Microsoft Teams, Google Meet and other browser calls, Slack huddles, Webex, FaceTime, Discord
-and WhatsApp. Turn it off with Menu → **Offer Notes When a Call Starts**.
+and WhatsApp. Turn it off in Settings.
 
 - The live transcript runs a few seconds behind the conversation.
 - **What did I miss?** recaps the last 5 minutes and flags anything someone asked you.
@@ -154,8 +180,9 @@ You're responsible for telling people they're being recorded where the law requi
 
 ## Configure
 
-Menu bar icon → **Edit Config…** opens `~/Library/Application Support/LocalFlow/config.json`. Choose
-**Reload Config** after saving.
+Menu → **Settings…** covers hotkeys, services, meetings, sounds and launch at login. The rest lives
+in `~/Library/Application Support/LocalFlow/config.json`: open it with Menu → **Advanced** →
+**Edit Config File…**, and choose **Reload Config File** after saving.
 
 | Key | Purpose |
 |---|---|
@@ -163,7 +190,7 @@ Menu bar icon → **Edit Config…** opens `~/Library/Application Support/LocalF
 | `replacements` | Fixed corrections, e.g. `{"wisper flow": "Wispr Flow"}` |
 | `snippets` | `[{"trigger": "my calendar link", "expansion": "https://cal.com/..."}]` |
 | `appStyles`, `styles` | Tone per app: bundle ID → `casual`, `formal`, `code`, `default`, or your own style |
-| `dictationKey`, `commandKey` | `rightOption`, `leftOption`, `rightCommand`, `leftCommand`, `rightControl`, `rightShift`, `fn` |
+| `dictationKey`, `commandKey` | `rightOption`, `leftOption`, `rightCommand`, `leftCommand`, `rightControl`, `rightShift`, `fn`. Also set from the setup window. `commandKey` can be `none` |
 | `speechProvider` | `local` (whisper.cpp on your Mac) or `openai` (an OpenAI-compatible API) |
 | `speechBaseURL`, `speechModel` | The external speech service and its model |
 | `cleanupProvider` | `auto`, `anthropic`, `openai`, `ollama`, `none`. `auto` uses Claude if it has a key, then the OpenAI-compatible service if it has a key and a model, else Ollama |
@@ -205,6 +232,8 @@ Test the pipelines without the UI, using 16 kHz mono WAV files:
 .build/release/LocalFlow --test-meeting me.wav them.wav                       # meeting notes
 .build/release/LocalFlow --mic-users                                          # apps using the mic now
 .build/release/LocalFlow --test-prompt us.zoom.xos                            # show the call card
+.build/release/LocalFlow --test-setup                                         # show the setup window
+LOCALFLOW_RENDER_DIR=docs/images swift test --filter Renders                  # redraw the README images
 ```
 
 | File | Responsibility |
@@ -221,15 +250,22 @@ Test the pipelines without the UI, using 16 kHz mono WAV files:
 | `SpeakerDiarizer.swift` | Tells the other side's voices apart ([FluidAudio](https://github.com/FluidInference/FluidAudio)) |
 | `MeetingDetector.swift`, `MeetingPrompt.swift` | Detect calls from microphone use; the slide-up card |
 | `HUD.swift` | The floating recording indicator |
-| `PermissionsWindow.swift` | The setup window that checks and requests permissions |
+| `PermissionsWindow.swift`, `ModelSetup.swift` | The setup window: permissions, model downloads, hotkeys |
+| `SettingsWindow.swift` | The settings window |
+| `UpdateChecker.swift` | Finds new versions in the Homebrew tap and upgrades through Homebrew |
 | `History.swift`, `Keychain.swift`, `Config.swift` | Storage, API keys and settings |
 | `HTTP.swift` | Request helpers shared by the services |
 
 The app icon is generated by `swift scripts/make-icon.swift`, which writes `Resources/AppIcon.icns`.
+The README's animation and screenshots are drawn from the app's own views, not recorded.
+
+Releases are built, signed and notarized by CI when a version tag is pushed; see
+[docs/releases.md](docs/releases.md).
 
 ### Code signing and permissions
 
-macOS ties permissions to the app's signature. `scripts/create-signing-cert.sh` creates a
+macOS ties permissions to the app's signature. Homebrew installs are signed with a Developer ID, so
+permissions carry over between versions. For source builds, `scripts/create-signing-cert.sh` creates a
 self-signed certificate named "LocalFlow Self-Signed" in your login keychain, and `build.sh` signs
 with it automatically, so permissions survive rebuilds. It doesn't change any trust settings.
 Without it, `build.sh` signs ad hoc and every rebuild resets permissions. To use a different
@@ -245,7 +281,8 @@ tccutil reset ScreenCapture dev.localflow.LocalFlow
 ## Uninstall
 
 ```sh
-rm -rf ~/Applications/LocalFlow.app "$HOME/Library/Application Support/LocalFlow" ~/Library/Logs/LocalFlow
+brew uninstall --cask sirsjg/localflow/localflow    # or: rm -rf ~/Applications/LocalFlow.app
+rm -rf "$HOME/Library/Application Support/LocalFlow" ~/Library/Logs/LocalFlow
 while security delete-generic-password -s LocalFlow >/dev/null 2>&1; do :; done   # saved API keys
 tccutil reset All dev.localflow.LocalFlow
 security delete-certificate -c "LocalFlow Self-Signed"   # if you created the signing certificate

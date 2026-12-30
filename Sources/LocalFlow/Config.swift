@@ -139,13 +139,39 @@ struct Config: Codable {
         return (name, styles[name] ?? styles["default"] ?? Config.defaultStyles["default"]!)
     }
 
+    private static var encoder: JSONEncoder {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        return encoder
+    }
+
+    private var dictionaryValue: [String: Any] {
+        (try? JSONSerialization.jsonObject(with: Config.encoder.encode(self))) as? [String: Any] ?? [:]
+    }
+
+    /// The settings that differ from `other`, as config-file keys and values.
+    func changes(from other: Config) -> [String: Any] {
+        let old = other.dictionaryValue
+        return dictionaryValue.filter { key, value in !(value as AnyObject).isEqual(old[key]) }
+    }
+
+    /// Changes these settings in the config file without rewriting the rest of it.
+    static func patchFile(_ changes: [String: Any]) {
+        guard !changes.isEmpty,
+              var json = (try? Data(contentsOf: fileURL)).flatMap({ try? JSONSerialization.jsonObject(with: $0) as? [String: Any] })
+        else { return }
+        json.merge(changes) { _, new in new }
+        if let data = try? JSONSerialization.data(withJSONObject: json, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]) {
+            try? data.write(to: fileURL)
+        }
+    }
+
     /// Loads the config file, writing a default one on first run. Unknown or missing
     /// keys are tolerated by overlaying the file onto the encoded defaults.
     static func load() throws -> Config {
         let url = fileURL
         let defaults = Config()
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        let encoder = Config.encoder
         guard FileManager.default.fileExists(atPath: url.path) else {
             try encoder.encode(defaults).write(to: url)
             return defaults

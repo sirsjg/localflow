@@ -1,6 +1,5 @@
 import Cocoa
 import AVFoundation
-import ServiceManagement
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
@@ -15,6 +14,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let detector = MeetingDetector()
     private let prompt = MeetingPrompt()
     private let permissions = PermissionsWindowController()
+    private let settings = SettingsWindowController()
+    private let updates = UpdateChecker()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -29,16 +30,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         detector.onStart = { [weak self] in self?.meetingDetected($0) }
         detector.onEnd = { [weak self] in self?.meetingEnded($0) }
+        permissions.model.onHotkeyChange = { [weak self] in self?.setHotkey(configKey: $0, to: $1) }
+
+        permissions.models.onSpeechReady = { [weak self] in self?.startSpeech() }
 
         loadConfig()
         startHotkeys()
-        // Ask about the optional screen-audio permission once; keep asking for the required ones.
+        // Ask about the optional screen-audio permission once; keep asking for what dictation needs.
         let askedScreen = UserDefaults.standard.bool(forKey: "askedScreenRecording")
-        if !permissions.model.requiredGranted || (!permissions.model.screenRecording && !askedScreen) {
+        var needsSetup = !permissions.model.requiredGranted || (!permissions.model.screenRecording && !askedScreen)
+        if case .missing = permissions.models.speech { needsSetup = true }
+        if needsSetup {
             UserDefaults.standard.set(true, forKey: "askedScreenRecording")
             permissions.show()
         }
-        startSpeech()
+        updates.start()
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
@@ -60,16 +66,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func loadConfig() {
         do {
-            let config = try Config.load()
+            apply(try Config.load())
             configError = nil
-            controller.apply(config: config)
-            controller.cleaner.warmUp()
-            hotkeys.dictationKey = HotkeyMonitor.key(named: config.dictationKey)
-            hotkeys.commandKey = HotkeyMonitor.key(named: config.commandKey)
-            if config.meetingDetection { detector.start() } else { detector.stop() }
         } catch {
             configError = "Config error: \(error.localizedDescription)"
+            if speechStatus != "ready" { startSpeech() }
         }
+    }
+
+    /// Puts settings into effect. The speech engine restarts only when its own settings changed.
+    private func apply(_ config: Config) {
+        let restartSpeech = config.speechSettings != controller.config.speechSettings || speechStatus != "ready"
+        controller.apply(config: config)
+        controller.cleaner.warmUp()
+        hotkeys.dictationKey = HotkeyMonitor.key(named: config.dictationKey)
+        hotkeys.commandKey = HotkeyMonitor.key(named: config.commandKey)
+        permissions.model.dictationKey = config.dictationKey
+        permissions.model.commandKey = config.commandKey
+        permissions.models.config = config
+        if case .ollama = controller.cleaner.provider { permissions.models.usesOllama = true } else { permissions.models.usesOllama = false }
+        permissions.models.refresh()
+        if config.meetingDetection { detector.start() } else { detector.stop() }
+        if restartSpeech { startSpeech() }
+    }
+
+    /// Applies a hotkey picked in the setup window and saves it to the config file.
+    private func setHotkey(configKey: String, to name: String) {
+        var config = controller.config
+        if configKey == "dictationKey" { config.dictationKey = name } else { config.commandKey = name }
+        Config.patchFile([configKey: name])
+        apply(config)
     }
 
     /// The event tap can only be created once Accessibility is granted, so keep trying.
@@ -121,26 +147,46 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.removeAllItems()
         let config = controller.config
 
-        func info(_ title: String) {
+        func image(_ symbol: String) -> NSImage? { NSImage(systemSymbolName: symbol, accessibilityDescription: nil) }
+        func info(_ title: String, symbol: String? = nil) {
             let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
             item.isEnabled = false
+            item.image = symbol.flatMap(image)
             menu.addItem(item)
         }
+        @discardableResult
+        func action(_ title: String, _ selector: Selector, symbol: String, key: String = "", in target: NSMenu? = nil) -> NSMenuItem {
+            let item = NSMenuItem(title: title, action: selector, keyEquivalent: key)
+            item.target = self
+            item.image = image(symbol)
+            (target ?? menu).addItem(item)
+            return item
+        }
+        let warning = "exclamationmark.triangle.fill"
 
-        if let configError { info("⚠️ \(configError)") }
+        if let configError { info(configError, symbol: warning) }
         permissions.model.refresh()
         if !permissions.model.requiredGranted {
-            menu.addItem(withTitle: "⚠️ Permissions needed…", action: #selector(showPermissions), keyEquivalent: "").target = self
+            action("Permissions Needed…", #selector(showPermissions), symbol: warning)
+        }
+        if let version = updates.available {
+            action(updates.isUpdating ? "Updating to LocalFlow \(version)…" : "Update to LocalFlow \(version)…",
+                   #selector(installUpdate), symbol: "arrow.down.circle.fill")
         }
         if speechStatus == "ready" {
             info("Hold \(HotkeyMonitor.displayName(config.dictationKey)) to dictate · double-tap for hands-free")
-            info("Hold \(HotkeyMonitor.displayName(config.commandKey)) for command mode")
-        } else {
+            if HotkeyMonitor.key(named: config.commandKey) != nil {
+                info("Hold \(HotkeyMonitor.displayName(config.commandKey)) for command mode")
+            }
+        } else if speechStatus.hasPrefix("Starting") {
             info(speechStatus)
+        } else {
+            // Something is missing; the setup window says what and can usually fix it.
+            action(String(speechStatus.prefix(90)), #selector(showPermissions), symbol: warning)
         }
         info("Speech: \(controller.speech.label)")
         info("Cleanup: \(controller.cleaner.provider.label)")
-        if let error = controller.lastError { info("Last error: \(error.prefix(80))") }
+        if let error = controller.lastError { info("Last error: \(error.prefix(80))", symbol: warning) }
         let week = controller.history.stats(days: 7)
         if week.words > 0 {
             let wpm = week.seconds > 0 ? Int(Double(week.words) / (week.seconds / 60)) : 0
@@ -149,25 +195,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         menu.addItem(.separator())
         if let meeting, meeting.phase == .recording {
-            menu.addItem(withTitle: "Stop Meeting & Summarize", action: #selector(stopMeeting), keyEquivalent: "").target = self
-            menu.addItem(withTitle: "Show Meeting Window", action: #selector(showMeeting), keyEquivalent: "").target = self
+            action("Stop Meeting & Summarize", #selector(stopMeeting), symbol: "stop.circle")
+            action("Show Meeting Window", #selector(showMeeting), symbol: "macwindow")
         } else if meeting?.isActive == true {
-            menu.addItem(withTitle: "Show Meeting Window (summarizing…)", action: #selector(showMeeting), keyEquivalent: "").target = self
+            action("Show Meeting Window (summarizing…)", #selector(showMeeting), symbol: "macwindow")
         } else {
-            menu.addItem(withTitle: "Start Meeting Notes", action: #selector(startMeeting), keyEquivalent: "m").target = self
+            action("Start Meeting Notes", #selector(startMeeting), symbol: "record.circle", key: "m")
             if meeting != nil {
-                menu.addItem(withTitle: "Show Last Meeting", action: #selector(showMeeting), keyEquivalent: "").target = self
+                action("Show Last Meeting", #selector(showMeeting), symbol: "macwindow")
             }
         }
-        menu.addItem(withTitle: "Open Meetings Folder", action: #selector(openMeetingsFolder), keyEquivalent: "").target = self
-        let detect = NSMenuItem(title: "Offer Notes When a Call Starts", action: #selector(toggleMeetingDetection), keyEquivalent: "")
-        detect.target = self
-        detect.state = config.meetingDetection ? .on : .off
-        menu.addItem(detect)
+        action("Open Meetings Folder", #selector(openMeetingsFolder), symbol: "folder")
 
         menu.addItem(.separator())
-        menu.addItem(withTitle: "Paste Last Transcript", action: #selector(pasteLast), keyEquivalent: "").target = self
+        action("Paste Last Transcript", #selector(pasteLast), symbol: "doc.on.clipboard")
         let recentItem = NSMenuItem(title: "Recent", action: nil, keyEquivalent: "")
+        recentItem.image = image("clock")
         let recent = NSMenu()
         for entry in controller.history.recent(limit: 15) {
             let title = entry.text.replacingOccurrences(of: "\n", with: " ")
@@ -175,7 +218,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                                   action: #selector(copyEntry(_:)), keyEquivalent: "")
             item.target = self
             item.representedObject = entry.text
-            item.toolTip = "\(entry.appName) · \(entry.mode)\n\nHeard: \(entry.raw)"
+            item.toolTip = "Click to copy.\n\(entry.appName) · \(entry.mode)\n\nHeard: \(entry.raw)"
             recent.addItem(item)
         }
         if recent.items.isEmpty { recent.addItem(withTitle: "Nothing yet", action: nil, keyEquivalent: "") }
@@ -183,25 +226,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(recentItem)
 
         menu.addItem(.separator())
-        let keysItem = NSMenuItem(title: "API Keys", action: nil, keyEquivalent: "")
-        let keys = NSMenu()
-        for key in Keychain.Key.allCases {
-            let item = NSMenuItem(title: "\(Self.keyNames[key]!)…", action: #selector(setAPIKey(_:)), keyEquivalent: "")
-            item.target = self
-            item.representedObject = key
-            item.state = Keychain.get(key) != nil ? .on : .off
-            keys.addItem(item)
-        }
-        keysItem.submenu = keys
-        menu.addItem(keysItem)
-        menu.addItem(withTitle: "Edit Config…", action: #selector(editConfig), keyEquivalent: ",").target = self
-        menu.addItem(withTitle: "Reload Config", action: #selector(reloadConfig), keyEquivalent: "r").target = self
-        menu.addItem(withTitle: "Open Data Folder", action: #selector(openDataFolder), keyEquivalent: "").target = self
-        menu.addItem(withTitle: "Permissions…", action: #selector(showPermissions), keyEquivalent: "").target = self
-        let login = NSMenuItem(title: "Launch at Login", action: #selector(toggleLogin), keyEquivalent: "")
-        login.target = self
-        login.state = SMAppService.mainApp.status == .enabled ? .on : .off
-        menu.addItem(login)
+        action("Settings…", #selector(showSettings), symbol: "gearshape", key: ",")
+        action("Setup…", #selector(showPermissions), symbol: "checklist")
+        action("Check for Updates…", #selector(checkForUpdates), symbol: "arrow.triangle.2.circlepath")
+        let advancedItem = NSMenuItem(title: "Advanced", action: nil, keyEquivalent: "")
+        advancedItem.image = image("wrench.and.screwdriver")
+        let advanced = NSMenu()
+        action("Edit Config File…", #selector(editConfig), symbol: "doc.text", in: advanced)
+        action("Reload Config File", #selector(reloadConfig), symbol: "arrow.clockwise", key: "r", in: advanced)
+        action("Open Data Folder", #selector(openDataFolder), symbol: "folder", in: advanced)
+        advancedItem.submenu = advanced
+        menu.addItem(advancedItem)
 
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit LocalFlow", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
@@ -223,19 +258,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     subtitle: "Stop recording and summarize?", primary: "Stop & Summarize", secondary: "Keep Recording",
                     autoDismissAfter: 60) { [weak self] in
             self?.stopMeeting()
-        }
-    }
-
-    @objc private func toggleMeetingDetection() {
-        controller.config.meetingDetection.toggle()
-        let enabled = controller.config.meetingDetection
-        if enabled { detector.start() } else { detector.stop() }
-        // Persist the switch without rewriting the rest of the user's config file.
-        if var json = (try? Data(contentsOf: Config.fileURL)).flatMap({ try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }) {
-            json["meetingDetection"] = enabled
-            if let data = try? JSONSerialization.data(withJSONObject: json, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]) {
-                try? data.write(to: Config.fileURL)
-            }
         }
     }
 
@@ -294,30 +316,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NSPasteboard.general.setString(text, forType: .string)
     }
 
-    private static let keyNames: [Keychain.Key: String] = [
-        .anthropic: "Anthropic", .openai: "OpenAI-Compatible Cleanup", .speech: "OpenAI-Compatible Speech",
-    ]
-    private static let keyHelp: [Keychain.Key: String] = [
-        .anthropic: "Used to clean up dictation and summarize meetings with Claude.",
-        .openai: "Sent to the service at openaiBaseURL in your config, for cleanup and summaries.",
-        .speech: "Sent to the service at speechBaseURL in your config. Only needed when it differs from the cleanup service.",
-    ]
+    @objc private func showSettings() {
+        settings.show(config: controller.config, onSave: { [weak self] config in
+            guard let self else { return }
+            Config.patchFile(config.changes(from: self.controller.config))
+            self.apply(config)
+        }, onEditFile: { [weak self] in self?.editConfig() })
+    }
 
-    @objc private func setAPIKey(_ sender: NSMenuItem) {
-        guard let key = sender.representedObject as? Keychain.Key else { return }
-        let alert = NSAlert()
-        alert.messageText = "\(Self.keyNames[key]!) API key"
-        alert.informativeText = "\(Self.keyHelp[key]!) Stored in your login keychain. Leave empty to remove it."
-        let field = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 320, height: 24))
-        field.placeholderString = Keychain.get(key) != nil ? "A key is saved" : "Paste the key"
-        alert.accessoryView = field
-        alert.addButton(withTitle: "Save")
-        alert.addButton(withTitle: "Cancel")
-        NSApp.activate(ignoringOtherApps: true)
-        alert.window.initialFirstResponder = field
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        Keychain.set(key, field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines))
-        controller.cleaner.warmUp()
+    @objc private func checkForUpdates() {
+        Task { @MainActor in
+            let reached = await updates.check()
+            let alert = NSAlert()
+            if let version = updates.available {
+                alert.messageText = "LocalFlow \(version) is available"
+                alert.informativeText = "You have \(updates.current). " + (updates.brew != nil
+                    ? "LocalFlow will update through Homebrew and reopen."
+                    : "This copy wasn't installed with Homebrew, so the download page will open.")
+                alert.addButton(withTitle: "Update")
+                alert.addButton(withTitle: "Later")
+            } else if reached {
+                alert.messageText = "LocalFlow is up to date"
+                alert.informativeText = "You have version \(updates.current)."
+            } else {
+                alert.messageText = "Couldn't check for updates"
+                alert.informativeText = "The update server couldn't be reached. You have version \(updates.current)."
+            }
+            NSApp.activate(ignoringOtherApps: true)
+            if alert.runModal() == .alertFirstButtonReturn, updates.available != nil { installUpdate() }
+        }
+    }
+
+    @objc private func installUpdate() {
+        guard meeting?.isActive != true else {
+            controller.hud.show(.message("Finish the meeting before updating"), autoHideAfter: 2.5)
+            return
+        }
+        updates.install()
     }
 
     @objc private func editConfig() {
@@ -327,26 +362,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func reloadConfig() {
-        let before = controller.config
         loadConfig()
-        let after = controller.config
-        if before.speechSettings != after.speechSettings || speechStatus != "ready" { startSpeech() }
     }
 
     @objc private func openDataFolder() {
         NSWorkspace.shared.open(Config.supportDir)
-    }
-
-    @objc private func toggleLogin() {
-        do {
-            if SMAppService.mainApp.status == .enabled {
-                try SMAppService.mainApp.unregister()
-            } else {
-                try SMAppService.mainApp.register()
-            }
-        } catch {
-            controller.lastError = "Launch at login: \(error.localizedDescription)"
-        }
     }
 
     @objc private func showPermissions() {

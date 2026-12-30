@@ -61,4 +61,27 @@ final class LocalFlowTests: XCTestCase {
         XCTAssertTrue(body.contains("name=\"model\"\r\n\r\nm\r\n"))
         XCTAssertTrue(body.hasSuffix("--\(boundary)--\r\n"))
     }
+
+    func testUpdateVersions() {
+        let cask = "cask \"localflow\" do\n  version \"1.2.3\"\n  sha256 \"abc\"\nend\n"
+        XCTAssertEqual(UpdateChecker.parseCaskVersion(cask), "1.2.3")
+        XCTAssertNil(UpdateChecker.parseCaskVersion("404: Not Found"))
+        XCTAssertTrue(UpdateChecker.isNewer("0.2.0", than: "0.1.9"))
+        XCTAssertTrue(UpdateChecker.isNewer("0.10.0", than: "0.9.0"))
+        XCTAssertFalse(UpdateChecker.isNewer("0.1.0", than: "0.1.0"))
+        XCTAssertFalse(UpdateChecker.isNewer("0.1.0", than: "0.2.0"))
+        XCTAssertFalse(UpdateChecker.isNewer("0.2.0-beta.1", than: "0.1.0"))
+    }
+
+    func testConfigChanges() {
+        var edited = Config()
+        XCTAssertTrue(edited.changes(from: Config()).isEmpty)
+        edited.dictationKey = "fn"
+        edited.playSounds = false
+        edited.dictionary = ["Kubernetes"]
+        let changes = edited.changes(from: Config())
+        XCTAssertEqual(Set(changes.keys), ["dictationKey", "playSounds", "dictionary"])
+        XCTAssertEqual(changes["dictationKey"] as? String, "fn")
+        XCTAssertEqual(changes["playSounds"] as? Bool, false)
+    }
 }
